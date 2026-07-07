@@ -4,6 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Invoicer — Free Invoice Generator</title>
+<meta name="description" content="A free, private invoice generator. No signup, no tracking — your data stays in your browser. Build an invoice and download it as a PDF.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><rect width=%22100%22 height=%22100%22 rx=%2218%22 fill=%22%230D0D0D%22/><text x=%2250%22 y=%2268%22 font-size=%2258%22 text-anchor=%22middle%22 fill=%22%234ADE80%22 font-family=%22monospace%22 font-weight=%22bold%22>i.</text></svg>">
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
 *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
@@ -272,7 +274,9 @@ textarea { resize: vertical; min-height: 80px; }
   font-family: 'DM Sans', sans-serif;
 }
 
+@page { margin: 12mm; }
 @media print {
+  body { background: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   body * { visibility: hidden; }
   .invoice-preview, .invoice-preview * { visibility: visible; }
   .invoice-preview {
@@ -339,6 +343,13 @@ textarea { resize: vertical; min-height: 80px; }
       <div><label>Email</label><input type="email" id="fromEmail" placeholder="hello@acme.com"></div>
     </div>
     <div style="margin-top:12px"><label>Address</label><textarea id="fromAddress" rows="2" placeholder="123 Main St, Suite 4&#10;New York, NY 10001"></textarea></div>
+    <div style="margin-top:12px"><label>Logo (optional)</label>
+      <div style="display:flex;align-items:center;gap:12px">
+        <input type="file" id="logoInput" accept="image/*" style="color:var(--text2);font-size:13px">
+        <img id="logoThumb" alt="" style="display:none;height:36px;border-radius:6px;background:#fff;padding:2px">
+        <button class="btn-sm" id="logoClear" style="display:none" onclick="clearLogo()">Remove</button>
+      </div>
+    </div>
   </section>
 
   <!-- CLIENT INFO -->
@@ -428,9 +439,11 @@ textarea { resize: vertical; min-height: 80px; }
   </section>
 
   <div class="actions">
+    <button class="btn-secondary" onclick="newInvoice()">+ New Invoice</button>
     <button class="btn-secondary" onclick="previewInvoice()">Preview</button>
     <button class="btn-primary" onclick="downloadPDF()">⬇ Download PDF</button>
   </div>
+  <div style="text-align:center;color:var(--text2);font-size:12px;margin-top:14px" id="saveStatus">Everything you type is saved automatically in this browser — nothing leaves your device.</div>
 </div>
 
 <!-- Invoice Preview (for printing/PDF) -->
@@ -441,6 +454,7 @@ textarea { resize: vertical; min-height: 80px; }
       <div class="inv-num" id="pNum"></div>
     </div>
     <div style="text-align:right">
+      <img id="pLogo" alt="" style="display:none;max-height:56px;max-width:180px;margin-bottom:8px">
       <div id="pFromName" style="font-weight:700;font-size:16px;"></div>
       <div id="pFromEmail" style="font-size:13px;color:#666;margin-top:2px;"></div>
     </div>
@@ -480,131 +494,201 @@ textarea { resize: vertical; min-height: 80px; }
 </div>
 
 <script>
-function getCurrency() {
-  return document.getElementById('currency').value;
-}
+var LS_KEY = 'invoicer.v1', CTR_KEY = 'invoicer.counter';
 
-function fmt(n) {
-  return getCurrency() + n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-}
+function esc(t){var d=document.createElement('div');d.textContent=t;return d.innerHTML}
+function getCurrency(){return document.getElementById('currency').value}
+function fmt(n){return getCurrency()+n.toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g,',')}
+function fmtDate(iso){if(!iso)return'';var d=new Date(iso+'T12:00:00');return d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'})}
 
-function recalc() {
-  const rows = document.querySelectorAll('#itemsBody tr');
-  let subtotal = 0;
-  rows.forEach(row => {
-    const qty = parseFloat(row.querySelector('.item-qty')?.value) || 0;
-    const rate = parseFloat(row.querySelector('.item-rate')?.value) || 0;
-    const total = qty * rate;
-    subtotal += total;
-    const totalCell = row.querySelector('.line-total');
-    if (totalCell) totalCell.textContent = fmt(total);
+function recalc(){
+  var subtotal=0;
+  document.querySelectorAll('#itemsBody tr').forEach(function(row){
+    var qty=parseFloat(row.querySelector('.item-qty').value)||0;
+    var rate=parseFloat(row.querySelector('.item-rate').value)||0;
+    var total=qty*rate; subtotal+=total;
+    row.querySelector('.line-total').textContent=fmt(total);
   });
-  
-  const taxRate = parseFloat(document.getElementById('taxRate').value) || 0;
-  const discountRate = parseFloat(document.getElementById('discountRate').value) || 0;
-  const tax = subtotal * taxRate / 100;
-  const discount = subtotal * discountRate / 100;
-  const grand = subtotal + tax - discount;
-  
-  document.getElementById('subtotal').textContent = fmt(subtotal);
-  document.getElementById('taxAmount').textContent = fmt(tax);
-  document.getElementById('discountAmount').textContent = '-' + fmt(discount);
-  document.getElementById('grandTotal').textContent = fmt(grand);
+  var taxRate=parseFloat(document.getElementById('taxRate').value)||0;
+  var discountRate=parseFloat(document.getElementById('discountRate').value)||0;
+  document.getElementById('subtotal').textContent=fmt(subtotal);
+  document.getElementById('taxAmount').textContent=fmt(subtotal*taxRate/100);
+  document.getElementById('discountAmount').textContent='-'+fmt(subtotal*discountRate/100);
+  document.getElementById('grandTotal').textContent=fmt(subtotal+subtotal*taxRate/100-subtotal*discountRate/100);
 }
 
-function addRow() {
-  const tr = document.createElement('tr');
-  tr.innerHTML = `
-    <td><input type="text" class="item-desc" placeholder="Service description"></td>
-    <td><input type="number" class="item-qty" value="1" min="0" step="1"></td>
-    <td><input type="number" class="item-rate" value="0" min="0" step="0.01"></td>
-    <td class="line-total">${getCurrency()}0.00</td>
-    <td style="text-align:center"><button class="btn-del" onclick="removeRow(this)">×</button></td>`;
+function rowHTML(desc,qty,rate){
+  return '<td><input type="text" class="item-desc" placeholder="Service description" value="'+esc(desc||'')+'"></td>'+
+    '<td><input type="number" class="item-qty" value="'+(qty!=null?qty:1)+'" min="0" step="any"></td>'+
+    '<td><input type="number" class="item-rate" value="'+(rate!=null?rate:0)+'" min="0" step="0.01"></td>'+
+    '<td class="line-total">'+getCurrency()+'0.00</td>'+
+    '<td style="text-align:center"><button class="btn-del" onclick="removeRow(this)">×</button></td>';
+}
+function addRow(desc,qty,rate){
+  var tr=document.createElement('tr');
+  tr.innerHTML=rowHTML(desc,qty,rate);
   document.getElementById('itemsBody').appendChild(tr);
   attachListeners(tr);
+  return tr;
+}
+function removeRow(btn){
+  if(document.querySelectorAll('#itemsBody tr').length>1){btn.closest('tr').remove();recalc();save()}
+}
+function attachListeners(el){
+  el.querySelectorAll('input').forEach(function(inp){inp.addEventListener('input',function(){recalc();save()})});
 }
 
-function removeRow(btn) {
-  const rows = document.querySelectorAll('#itemsBody tr');
-  if (rows.length > 1) { btn.closest('tr').remove(); recalc(); }
+/* ---------- Persistence ---------- */
+var saveTimer=null;
+function save(){
+  clearTimeout(saveTimer);
+  saveTimer=setTimeout(function(){
+    try{
+      var st={
+        fromName:v('fromName'),fromEmail:v('fromEmail'),fromAddress:v('fromAddress'),
+        toName:v('toName'),toEmail:v('toEmail'),toAddress:v('toAddress'),
+        invNum:v('invNum'),invDate:v('invDate'),dueDate:v('dueDate'),
+        currency:v('currency'),payTerms:v('payTerms'),
+        taxRate:v('taxRate'),discountRate:v('discountRate'),notes:v('notes'),
+        logo:window._logo||null,
+        items:[].map.call(document.querySelectorAll('#itemsBody tr'),function(r){
+          return {d:r.querySelector('.item-desc').value,q:r.querySelector('.item-qty').value,r:r.querySelector('.item-rate').value};
+        })
+      };
+      localStorage.setItem(LS_KEY,JSON.stringify(st));
+      var el=document.getElementById('saveStatus');
+      el.textContent='Saved to this browser \u2713';
+      clearTimeout(window._stT);window._stT=setTimeout(function(){el.textContent='Everything you type is saved automatically in this browser \u2014 nothing leaves your device.'},2000);
+    }catch(e){}
+  },400);
+}
+function v(id){return document.getElementById(id).value}
+function setv(id,val){document.getElementById(id).value=val==null?'':val}
+
+function restore(){
+  var raw=localStorage.getItem(LS_KEY);
+  if(!raw)return false;
+  try{
+    var st=JSON.parse(raw);
+    ['fromName','fromEmail','fromAddress','toName','toEmail','toAddress','invNum','invDate','dueDate','currency','payTerms','taxRate','discountRate','notes'].forEach(function(k){setv(k,st[k])});
+    if(st.logo)setLogo(st.logo);
+    var tb=document.getElementById('itemsBody');tb.innerHTML='';
+    (st.items&&st.items.length?st.items:[{d:'',q:1,r:0}]).forEach(function(it){addRow(it.d,it.q,it.r)});
+    return true;
+  }catch(e){return false}
 }
 
-function attachListeners(el) {
-  el.querySelectorAll('input[type="number"]').forEach(inp => inp.addEventListener('input', recalc));
+/* ---------- Invoice numbering ---------- */
+function nextInvNum(){
+  var year=new Date().getFullYear();
+  var ctr=JSON.parse(localStorage.getItem(CTR_KEY)||'{}');
+  if(ctr.year!==year){ctr={year:year,n:0}}
+  ctr.n++;
+  localStorage.setItem(CTR_KEY,JSON.stringify(ctr));
+  return 'INV-'+year+'-'+String(ctr.n).padStart(3,'0');
+}
+function newInvoice(){
+  // keep From details, terms, tax, currency, notes; clear client + items; bump number
+  ['toName','toEmail','toAddress'].forEach(function(k){setv(k,'')});
+  var tb=document.getElementById('itemsBody');tb.innerHTML='';addRow('',1,0);
+  setv('invNum',nextInvNum());
+  var today=new Date().toISOString().split('T')[0];
+  setv('invDate',today);
+  var due=new Date();due.setDate(due.getDate()+30);
+  setv('dueDate',due.toISOString().split('T')[0]);
+  document.getElementById('invoicePreview').style.display='none';
+  recalc();save();
+  window.scrollTo({top:0,behavior:'smooth'});
 }
 
-// Initial listeners
-document.querySelectorAll('#itemsBody input[type="number"], #taxRate, #discountRate, #currency').forEach(
-  el => el.addEventListener('input', recalc)
-);
-document.getElementById('currency').addEventListener('change', recalc);
+/* ---------- Logo ---------- */
+function setLogo(dataUrl){
+  window._logo=dataUrl;
+  var t=document.getElementById('logoThumb');
+  t.src=dataUrl;t.style.display='inline-block';
+  document.getElementById('logoClear').style.display='inline-block';
+}
+function clearLogo(){
+  window._logo=null;
+  document.getElementById('logoThumb').style.display='none';
+  document.getElementById('logoClear').style.display='none';
+  document.getElementById('logoInput').value='';
+  save();
+}
+document.getElementById('logoInput').addEventListener('change',function(){
+  var f=this.files[0];if(!f)return;
+  if(f.size>500*1024){alert('Please use an image under 500 KB \u2014 it keeps the saved data small.');this.value='';return}
+  var r=new FileReader();
+  r.onload=function(){setLogo(r.result);save()};
+  r.readAsDataURL(f);
+});
 
-// Set today's date
-const today = new Date().toISOString().split('T')[0];
-document.getElementById('invDate').value = today;
-const due = new Date(); due.setDate(due.getDate() + 30);
-document.getElementById('dueDate').value = due.toISOString().split('T')[0];
+/* ---------- Preview / PDF ---------- */
+function buildPreview(){
+  var c=getCurrency();
+  document.getElementById('pNum').textContent=v('invNum')||'INV-001';
+  document.getElementById('pFromName').textContent=v('fromName');
+  document.getElementById('pFromEmail').textContent=v('fromEmail');
+  var pl=document.getElementById('pLogo');
+  if(window._logo){pl.src=window._logo;pl.style.display='inline-block'}else{pl.style.display='none'}
+  document.getElementById('pFromFull').innerHTML=esc(v('fromName'))+'<br>'+esc(v('fromAddress')).replace(/\n/g,'<br>');
+  document.getElementById('pToFull').innerHTML=esc(v('toName'))+'<br>'+esc(v('toAddress')).replace(/\n/g,'<br>');
+  document.getElementById('pDate').textContent=fmtDate(v('invDate'));
+  document.getElementById('pDue').textContent=fmtDate(v('dueDate'));
+  document.getElementById('pTerms').textContent=v('payTerms');
 
-function buildPreview() {
-  const c = getCurrency();
-  document.getElementById('pNum').textContent = document.getElementById('invNum').value || 'INV-001';
-  document.getElementById('pFromName').textContent = document.getElementById('fromName').value;
-  document.getElementById('pFromEmail').textContent = document.getElementById('fromEmail').value;
-  document.getElementById('pFromFull').innerHTML = (document.getElementById('fromName').value + '<br>' + document.getElementById('fromAddress').value.replace(/\n/g,'<br>'));
-  document.getElementById('pToFull').innerHTML = (document.getElementById('toName').value + '<br>' + document.getElementById('toAddress').value.replace(/\n/g,'<br>'));
-  document.getElementById('pDate').textContent = document.getElementById('invDate').value;
-  document.getElementById('pDue').textContent = document.getElementById('dueDate').value;
-  document.getElementById('pTerms').textContent = document.getElementById('payTerms').value;
-  
-  const tbody = document.getElementById('pItems');
-  tbody.innerHTML = '';
-  let sub = 0;
-  document.querySelectorAll('#itemsBody tr').forEach(row => {
-    const desc = row.querySelector('.item-desc')?.value || '';
-    const qty = parseFloat(row.querySelector('.item-qty')?.value) || 0;
-    const rate = parseFloat(row.querySelector('.item-rate')?.value) || 0;
-    const total = qty * rate;
-    sub += total;
-    if (desc || total > 0) {
-      tbody.innerHTML += `<tr><td>${desc}</td><td class="right">${qty}</td><td class="right mono">${c}${rate.toFixed(2)}</td><td class="right mono">${c}${total.toFixed(2)}</td></tr>`;
+  var tbody=document.getElementById('pItems');tbody.innerHTML='';
+  var sub=0;
+  document.querySelectorAll('#itemsBody tr').forEach(function(row){
+    var desc=row.querySelector('.item-desc').value||'';
+    var qty=parseFloat(row.querySelector('.item-qty').value)||0;
+    var rate=parseFloat(row.querySelector('.item-rate').value)||0;
+    var total=qty*rate;sub+=total;
+    if(desc||total>0){
+      tbody.innerHTML+='<tr><td>'+esc(desc)+'</td><td class="right">'+qty+'</td><td class="right mono">'+c+rate.toFixed(2)+'</td><td class="right mono">'+c+total.toFixed(2)+'</td></tr>';
     }
   });
-  
-  const taxR = parseFloat(document.getElementById('taxRate').value) || 0;
-  const discR = parseFloat(document.getElementById('discountRate').value) || 0;
-  const tax = sub * taxR / 100;
-  const disc = sub * discR / 100;
-  
-  document.getElementById('pSub').textContent = fmt(sub);
-  document.getElementById('pTaxLabel').textContent = `Tax (${taxR}%)`;
-  document.getElementById('pTax').textContent = fmt(tax);
-  document.getElementById('pTaxRow').style.display = taxR > 0 ? 'flex' : 'none';
-  document.getElementById('pDiscLabel').textContent = `Discount (${discR}%)`;
-  document.getElementById('pDisc').textContent = '-' + fmt(disc);
-  document.getElementById('pDiscRow').style.display = discR > 0 ? 'flex' : 'none';
-  document.getElementById('pTotal').textContent = fmt(sub + tax - disc);
-  
-  const notes = document.getElementById('notes').value;
-  document.getElementById('pNotesSection').style.display = notes ? 'block' : 'none';
-  document.getElementById('pNotes').textContent = notes;
+  var taxR=parseFloat(v('taxRate'))||0,discR=parseFloat(v('discountRate'))||0;
+  document.getElementById('pSub').textContent=fmt(sub);
+  document.getElementById('pTaxLabel').textContent='Tax ('+taxR+'%)';
+  document.getElementById('pTax').textContent=fmt(sub*taxR/100);
+  document.getElementById('pTaxRow').style.display=taxR>0?'flex':'none';
+  document.getElementById('pDiscLabel').textContent='Discount ('+discR+'%)';
+  document.getElementById('pDisc').textContent='-'+fmt(sub*discR/100);
+  document.getElementById('pDiscRow').style.display=discR>0?'flex':'none';
+  document.getElementById('pTotal').textContent=fmt(sub+sub*taxR/100-sub*discR/100);
+  var notes=v('notes');
+  document.getElementById('pNotesSection').style.display=notes?'block':'none';
+  document.getElementById('pNotes').textContent=notes;
+}
+function previewInvoice(){
+  buildPreview();
+  var preview=document.getElementById('invoicePreview');
+  if(preview.style.display==='block'){preview.style.display='none'}
+  else{preview.style.display='block';preview.scrollIntoView({behavior:'smooth'})}
+}
+function downloadPDF(){
+  buildPreview();
+  document.getElementById('invoicePreview').style.display='block';
+  var old=document.title;
+  document.title=(v('invNum')||'invoice')+(v('toName')?' \u2014 '+v('toName'):'');
+  setTimeout(function(){window.print();document.title=old},300);
 }
 
-function previewInvoice() {
-  buildPreview();
-  const preview = document.getElementById('invoicePreview');
-  if (preview.style.display === 'block') {
-    preview.style.display = 'none';
-  } else {
-    preview.style.display = 'block';
-    preview.scrollIntoView({ behavior: 'smooth' });
-  }
+/* ---------- Init ---------- */
+document.querySelectorAll('.container input, .container textarea, .container select').forEach(function(el){
+  el.addEventListener('input',function(){recalc();save()});
+  el.addEventListener('change',function(){recalc();save()});
+});
+if(!restore()){
+  var today=new Date().toISOString().split('T')[0];
+  setv('invDate',today);
+  var due=new Date();due.setDate(due.getDate()+30);
+  setv('dueDate',due.toISOString().split('T')[0]);
+  setv('invNum',nextInvNum());
+  attachListeners(document.getElementById('itemsBody'));
 }
-
-function downloadPDF() {
-  buildPreview();
-  document.getElementById('invoicePreview').style.display = 'block';
-  setTimeout(() => { window.print(); }, 300);
-}
+recalc();
 </script>
 </body>
 </html>
